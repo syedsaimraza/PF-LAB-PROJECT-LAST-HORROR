@@ -2,10 +2,11 @@
 #include "raylib.h"   // pictures, mouse, keyboard and sound
 #include <cmath>      // sinf(), for the heartbeat effect
 #include <ctime>      // time(), for new random numbers each run
-
-// ===== THINGS THE GAME REMEMBERS =====
+#include <fstream>    //  file input and output
+#include <string>     //  player names
+using namespace std;
 float gx[5], gy[5];          // position of each ghost (middle of the ghost)
-float dx[5];                 // side movement of each ghost
+float dx[5];                 // side movement of each ghost p/f
 bool found[5];               // true when that ghost is caught
 Texture2D room, pic[5];      // background and 5 ghost pictures
 Sound scream, hum;           // scream and low horror hum (no instruments)
@@ -13,6 +14,85 @@ int score, lives, scare;     // ghosts caught, lives left, jump scare timer
 int last;                    // which ghost jumps at the screen
 float timeLeft;              // seconds remaining
 bool started = false;        // false = we are on the title screen
+
+// HIGH SCORE BOARD 
+struct Player
+{
+    std::string name;
+    int score;               // ghosts caught
+    int seconds;             // time left (used to break a tie)
+};
+Player top[3];               // best three players
+int total = 0;             // how many places are filled
+string playerName;      // name typed by the player
+bool saved = true;           // false = this round is not saved yet
+
+// ===== NEW: FILE INPUT (read the scores) =====
+void LoadScores()
+{
+    ifstream file("highestscore.txt");
+    total = 0;
+    // each line in the file is: score seconds name
+    while (total < 3 && file >> top[total].score >> top[total].seconds)
+    {
+        file.ignore();                            // skip the space before name
+        getline(file, top[total].name);      // name may contain spaces
+        total++;
+    }
+}
+
+// ===== NEW: FILE OUTPUT (save the scores) =====
+void SaveScore()
+{
+    Player me = {playerName, score, timeLeft > 0 ? (int)timeLeft : 0};
+
+    // find my place: skip everyone who did better than me
+    int place = 0;
+    while (place < total && (top[place].score > me.score ||
+          (top[place].score == me.score && top[place].seconds > me.seconds))) place++;
+
+    if (place == 3) return;                       // not in the top three
+
+    if (total < 3) total++;
+    for (int i = total - 1; i > place; i--) top[i] = top[i - 1];   // move others down
+    top[place] = me;
+
+    ofstream file("highestscore.txt");       // creates the file if missing
+    for (int i = 0; i < total; i++)
+        file << top[i].score << " " << top[i].seconds << " " << top[i].name << "\n";
+}
+
+// ===== NEW: KEYBOARD INPUT (type the name) =====
+void TypeName()
+{
+    int key = GetCharPressed();
+    while (key > 0)
+    {
+        bool printable = key >= 32 && key <= 125;
+        bool leadingSpace = key == 32 && playerName.empty();
+        if (printable && !leadingSpace && playerName.size() < 10) playerName += (char)key;
+        key = GetCharPressed();
+    }
+    if (IsKeyPressed(KEY_BACKSPACE) && !playerName.empty()) playerName.pop_back();
+}
+
+// ===== NEW: DRAW THE SCORE BOARD =====
+void DrawScoreBoard()
+{
+    DrawRectangle(760, 260, 350, 180, Fade(BLACK, 0.85f));
+    DrawRectangleLines(760, 260, 350, 180, GOLD);
+    DrawText("TOP 3 PLAYERS", 835, 275, 26, GOLD);
+
+    if (total == 0) DrawText("No scores yet", 860, 345, 22, LIGHTGRAY);
+
+    for (int i = 0; i < total; i++)
+    {
+        int y = 320 + i * 38;
+        DrawText(TextFormat("%d. %s", i + 1, top[i].name.c_str()), 775, y, 20, RAYWHITE);
+        DrawText(TextFormat("%d/5", top[i].score), 990, y, 20, RAYWHITE);
+        DrawText(TextFormat("%ds", top[i].seconds), 1050, y, 20, LIGHTGRAY);
+    }
+}
 
 // ===== HIDE ONE GHOST =====
 // The screen is split into 5 columns. Ghost i hides only in column i,
@@ -37,6 +117,7 @@ void NewGame()
     scare = 0;
     timeLeft = 40;
     started = true;                  // leave the title screen
+    saved = false;                   // NEW: this round must be saved later
 }
 
 // ===== DRAW ONE GHOST =====
@@ -148,7 +229,9 @@ void Draw(Vector2 mouse, bool playing)
         DrawText("Something is hiding in the dark.", 90, 290, 30, RAYWHITE);
         DrawText("Catch 5 ghosts in 40 seconds.", 90, 340, 26, LIGHTGRAY);
         DrawText("They freeze in your light. Wrong click: -2 sec.", 90, 378, 26, LIGHTGRAY);
-        DrawText("Press ENTER", 90, 460, 36, GOLD);
+        DrawText(TextFormat("Enter your name: %s_", playerName.c_str()), 90, 460, 36, RAYWHITE);
+        DrawText("Then press ENTER", 90, 515, 30, GOLD);
+        DrawScoreBoard();                                     // NEW
     }
 }
 
@@ -160,6 +243,7 @@ int main()
     SetTargetFPS(60);                             // 60 frames per second
     SetRandomSeed(time(NULL));                    // different hiding places each run
     HideCursor();                                 // the flashlight replaces the arrow
+    LoadScores();                                 // NEW: read old scores from the file
 
     room = LoadTexture("assets/dungeon.png");     // load pictures and sounds
     for (int i = 0; i < 5; i++) pic[i] = LoadTexture(TextFormat("assets/ghost%d.png", i + 1));
@@ -172,9 +256,19 @@ int main()
         Vector2 mouse = GetMousePosition();
         bool playing = started && score < 5 && lives > 0 && timeLeft > 0;
 
+        if (started && !playing && !saved)        // NEW: round just ended, save it once
+        {
+            SaveScore();
+            saved = true;
+        }
+
         if (scare > 0) scare--;                   // game pauses during a jump scare
         else if (playing) Update(mouse);
-        else if (IsKeyPressed(KEY_ENTER)) NewGame();
+        else                                      // NEW: type a name, then ENTER
+        {
+            TypeName();
+            if (IsKeyPressed(KEY_ENTER) && !playerName.empty()) NewGame();
+        }
 
         BeginDrawing();
         Draw(mouse, playing);
